@@ -1,6 +1,9 @@
 # Google App Engine generated folder
 appengine-generated/
 env/
+env310/
+ignore/
+scripts/
 .env
 *.pyc
 hate-crime-tracker-7d52738f7212.json
@@ -10,3 +13,5 @@ database-debug.log
 firebase-debug.log
 .firebaserc
 firebase.json
+node_modules
+
