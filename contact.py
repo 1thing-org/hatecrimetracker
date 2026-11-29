@@ -10,7 +10,7 @@ from functools import lru_cache
 
 import requests
 
-MAILCHIMP_LIST_URL = "https://us21.api.mailchimp.com/3.0/lists/e8982b4e6c"
+MAILCHIMP_AUDIENCE_ID = "7735358229"
 SECRET_ID = "mailchimp_api_key"
 
 MAX_NAME = 100
@@ -46,6 +46,14 @@ def _api_key():
     return resp.payload.data.decode("utf-8").strip()
 
 
+def _list_url(key):
+    # Mailchimp keys end in their data center, e.g. "...-us21".
+    _, sep, dc = key.rpartition("-")
+    if not sep or not re.fullmatch(r"[a-z]+\d+", dc):
+        raise ContactUnavailable("Mailchimp API key has no data center suffix")
+    return f"https://{dc}.api.mailchimp.com/3.0/lists/{MAILCHIMP_AUDIENCE_ID}"
+
+
 def _clean(value, field, max_len):
     value = (value or "").strip() if isinstance(value, str) else ""
     if not value:
@@ -77,7 +85,7 @@ def submit(data):
         # Without this a second message from the same person is dropped.
         "update_existing": True,
     }
-    resp = requests.post(MAILCHIMP_LIST_URL, json=payload, auth=("onething", _api_key()), timeout=10)
+    resp = requests.post(_list_url(_api_key()), json=payload, auth=("onething", _api_key()), timeout=10)
     if not resp.ok:
         raise RuntimeError(f"Mailchimp returned {resp.status_code}: {resp.text[:300]}")
     body = resp.json()
