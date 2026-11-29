@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from social_media_publishers.publisher import Publisher
+from social_media_publishers.publisher import Publisher, as_naive_utc, incident_title, publish_reference_time, truncate
 from firestore.incidents import Incident
 from firestore.tokens import Token, delete_token
 
@@ -15,30 +15,14 @@ from exponent_server_sdk import (
 MAX_BODY_CHARS = 178
 
 
-def _notification_title(incident) -> str:
-    if incident.title:
-        return incident.title
-    location = incident.incident_location or ""
-    if incident.type == "self_report":
-        return f"New user-reported incident{' in ' + location if location else ''}"
-    return f"New incident{' in ' + location if location else ''}"
+_notification_title = incident_title
 
 
 def _notification_body(incident) -> str:
-    body = (incident.abstract or "").strip()
-    if len(body) > MAX_BODY_CHARS:
-        body = body[: MAX_BODY_CHARS - 1].rstrip() + "…"
-    return body
+    return truncate(incident.abstract, MAX_BODY_CHARS)
 
 
-def _as_naive_utc(value):
-    """Firestore returns tz-aware datetimes; older code stored naive UTC.
-    Normalize so the two can be compared."""
-    if value is None:
-        return None
-    if value.tzinfo is not None:
-        return value.astimezone(timezone.utc).replace(tzinfo=None)
-    return value
+_as_naive_utc = as_naive_utc
 
 
 # Expo rejects batches that mix tokens from different Expo projects
@@ -98,10 +82,7 @@ class PushNotification(Publisher):
     def _notify_cutoff(incident):
         # Self-reports become visible when approved, so devices that
         # registered between submission and approval should hear about it.
-        approved_on = _as_naive_utc(getattr(incident, "approved_on", None))
-        if incident.type == "self_report" and approved_on:
-            return approved_on
-        return _as_naive_utc(incident.created_on)
+        return publish_reference_time(incident)
 
     @staticmethod
     def _handle_tickets(tickets, token_index):
