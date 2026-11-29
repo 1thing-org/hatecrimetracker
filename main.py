@@ -276,6 +276,19 @@ def upsert_incident():
         print(f"Error in upsert_incident: {e}")
         return jsonify({"error": "An internal server error occurred."}), 500
 
+@app.route("/incidents/<id>/notify", methods=["POST"])
+def resend_incident_notification(id):
+    """Admin-only: push an incident to every subscriber again, even if it
+    was already sent."""
+    _check_is_admin(request)
+    result = incident_publisher.resend_notification(id)
+    if result is None:
+        return jsonify({"error": "Incident not found or not approved."}), 404
+    if result is False:
+        return jsonify({"error": "Could not send the notification."}), 502
+    return jsonify({"success": True, "incident_id": id}), 200
+
+
 @app.route("/incidents/<id>/contact", methods=["POST"])
 def update_incident_contact(id):
     """

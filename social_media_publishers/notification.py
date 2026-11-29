@@ -36,11 +36,12 @@ class PushNotification(Publisher):
     def __init__(self) -> None:
         self.push_client = PushClient()
 
-    def publish(self, incident: Incident) -> datetime:
+    def publish(self, incident: Incident, all_devices: bool = False) -> datetime:
         """Send the incident to every eligible device. Returns the publish
         time, or None if nothing could be delivered to Expo (so the cron
-        retries later)."""
-        cutoff = self._notify_cutoff(incident)
+        retries later). With all_devices, also notify devices registered
+        after the incident went public (used by an admin resend)."""
+        cutoff = None if all_devices else self._notify_cutoff(incident)
         token_index = {}
         for token in Token.collection.fetch():
             if not token.token or not str(token.token).startswith(("ExponentPushToken[", "ExpoPushToken[")):

@@ -102,6 +102,27 @@ def publish_incident_by_id(incident_id):
     return publish_incident(incident)
 
 
+def resend_notification(incident_id):
+    """Send an incident's push notification again, to every registered
+    device, even if it was already sent. Admin-triggered only.
+    Returns True if Expo accepted it, False if sending failed, and None if
+    the incident doesn't exist or isn't publishable."""
+    incident = Incident.collection.get(f"incident/{incident_id}")
+    if not incident or not is_publishable(incident):
+        return None
+    publish_time = PushNotification().publish(incident, all_devices=True)
+    if not publish_time:
+        return False
+    if not incident.publish_status:
+        incident.publish_status = {}
+    incident.publish_status["notification"] = publish_time
+    try:
+        incident.save()
+    except Exception as e:
+        print("Resent notification but could not save publish_status:", e, incident_id)
+    return True
+
+
 # check all incidents in database, and publish those have not yet been published yet
 # update incident.publish_status when done
 def publish_incidents():
