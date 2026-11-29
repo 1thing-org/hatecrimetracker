@@ -29,6 +29,7 @@ from common import User
 from firestore.incidents import deleteIncident, getIncidents, getStats, get_incident_by_id, update_user_report_contact
 from firestore.tokens import add_token
 import incident_publisher
+import contact
 from google.cloud.firestore_v1 import SERVER_TIMESTAMP
 
 
@@ -438,6 +439,23 @@ def publish_incidents():
 
     result = incident_publisher.publish_incidents()
     return {"success": True, "result": result}
+
+
+@app.route("/contact", methods=["POST"])
+def contact_us():
+    """Contact Us form from the apps; forwards to Mailchimp server-side."""
+    data = request.get_json(silent=True) or {}
+    try:
+        contact.submit(data)
+    except contact.InvalidContact as e:
+        return jsonify({"error": str(e)}), 400
+    except contact.ContactUnavailable as e:
+        print(f"Contact form unavailable: {e}")
+        return jsonify({"error": "Contact form is temporarily unavailable."}), 503
+    except Exception as e:
+        print(f"Error in contact_us: {e}")
+        return jsonify({"error": "Could not send your message."}), 502
+    return jsonify({"success": True}), 200
 
 
 @app.route("/token", methods=["PUT"])
