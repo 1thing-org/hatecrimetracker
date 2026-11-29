@@ -2,6 +2,7 @@ from datetime import datetime
 from social_media_publishers.linkedin import LinkedIn
 from social_media_publishers.twitter_v2 import TwitterV2
 from social_media_publishers.notification import PushNotification
+from social_media_publishers.publisher import publish_reference_time
 from firestore.incidents import Incident
 
 # Incidents are published (push notification, and optionally social media)
@@ -14,12 +15,32 @@ from firestore.incidents import Incident
 # done, so an incident is only sent once per target.
 
 
+_PUBLISHER_FACTORIES = (
+    ("notification", PushNotification),
+    ("twitter", TwitterV2),
+    ("linkedin", LinkedIn),
+)
+
+
 def _publishers():
-    return {
-        # "twitter": TwitterV2(),
-        # "linkedin": LinkedIn(),
-        "notification": PushNotification(),
-    }
+    """Build every publisher that can start. One that can't (e.g. expired
+    LinkedIn credentials) is left out for this run instead of stopping the
+    others; its incidents stay unpublished and are retried next run."""
+    publishers = {}
+    for target, factory in _PUBLISHER_FACTORIES:
+        try:
+            publishers[target] = factory()
+        except Exception as e:
+            print(f"Publisher {target} is unavailable: {e}")
+    return publishers
+
+
+def _too_old_for(publisher, incident) -> bool:
+    since = getattr(publisher, "published_since", None)
+    if not isinstance(since, datetime):
+        return False
+    reference = publish_reference_time(incident)
+    return reference is None or reference < since
 
 
 def is_publishable(incident) -> bool:
@@ -53,6 +74,8 @@ def publish_incident(incident, publishers=None):
             incident.publish_status = {}
         if incident.publish_status.get(target):
             continue  # already published to the target
+        if _too_old_for(publisher, incident):
+            continue  # predates this target being turned on; never post the backlog
         print("Publishing incident to {} using publisher {}".format(target, publisher))
         publish_time = publisher.publish(incident)
         if not publish_time:
