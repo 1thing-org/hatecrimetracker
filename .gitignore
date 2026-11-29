@@ -6,7 +6,7 @@ ignore/
 scripts/
 .env
 *.pyc
-hate-crime-tracker-7d52738f7212.json
+hate-crime-tracker*.json
 firestore-debug.log
 ui-debug.log
 database-debug.log
