@@ -61,6 +61,7 @@ class Incident(mdl.Model):
     attachments = mdl.ListField(required=False)
     self_report_status = mdl.TextField(required=True, default="new")
     approved_by = mdl.TextField(required=False)
+    approved_on = mdl.DateTime(required=False)  # when self_report_status last became "approved"
     contact_name = mdl.TextField(required=False)
     email = mdl.TextField(required=False)
     phone = mdl.TextField(required=False)
@@ -338,6 +339,8 @@ def upsert_incident(incident_data: dict, to_flush_cache=True):
     if 'self_report_status' in incident_data:
         if incident_data["self_report_status"] not in VALID_SELF_REPORT_STATUSES:
             raise ValueError(f"Invalid self_report_status: {incident_data['self_report_status']}")
+        if incident_data["self_report_status"] == "approved" and incident.self_report_status != "approved":
+            incident.approved_on = datetime.utcnow()
         incident.self_report_status = incident_data["self_report_status"]
     if 'approved_by' in incident_data:
         incident.approved_by = incident_data["approved_by"]
