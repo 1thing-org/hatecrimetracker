@@ -47,6 +47,40 @@ def _check_is_admin(request) -> bool:
     return True
 
 
+def _is_admin(request) -> bool:
+    try:
+        return _check_is_admin(request)
+    except PermissionError:
+        return False
+
+
+# Self-report statuses anyone may read. Everything else ("new", "rejected",
+# "all") includes unreviewed submissions and is admin-only.
+PUBLIC_SELF_REPORT_STATUSES = ("", "approved")
+
+# Reporter contact details on self-reports. Only admins may see these.
+PRIVATE_INCIDENT_FIELDS = ("contact_name", "email", "phone")
+
+
+def _require_admin_for_status(request, self_report_status):
+    if self_report_status not in PUBLIC_SELF_REPORT_STATUSES:
+        _check_is_admin(request)
+
+
+def _strip_private_fields(incidents):
+    # Return copies: getIncidents results are cached and shared with admins.
+    return [
+        {k: v for k, v in incident.items() if k not in PRIVATE_INCIDENT_FIELDS}
+        if isinstance(incident, dict) else incident
+        for incident in incidents
+    ]
+
+
+@app.errorhandler(PermissionError)
+def _handle_permission_error(e):
+    return jsonify({"error": str(e)}), 403
+
+
 def _get_lang(request) -> str:
     lang = (
         request.args.get("lang")
@@ -97,7 +131,16 @@ def _getCommonArgs():
 @app.route("/")
 def root():
     start, end, state, type, self_report_status, start_row, page_size = _getCommonArgs()
-    incidents = getIncidents(start, end, state, type, self_report_status, start_row, page_size)
+    _require_admin_for_status(request, self_report_status)
+    result = getIncidents(
+        start, end, state, type, self_report_status,
+        cursor=start_row or None, page_size=page_size,
+    )
+    # getIncidents returns {"incidents": [...], "pagination": {...}}, or
+    # {"error": ...} for invalid filters.
+    if isinstance(result, dict) and "error" in result:
+        return jsonify(result), 400
+    incidents = result.get("incidents", []) if isinstance(result, dict) else result
     return render_template(
         "index.html", incidents=incidents, current_user=_get_user(request)
     )
@@ -143,9 +186,13 @@ def get_incidents():
     except ValueError:
         page_size = 10
     
-    # Only check admin for self-report type when status is not approved
-    if skip_cache.lower() == "true" or (type == "self-report" and self_report_status != "approved"):
-        _check_is_admin(request)
+    # Unreviewed/rejected self-reports and cache flushes are admin-only.
+    is_admin = _is_admin(request)
+    if not is_admin and (
+        skip_cache.lower() == "true"
+        or self_report_status not in PUBLIC_SELF_REPORT_STATUSES
+    ):
+        raise PermissionError("Lack of permission")
     
     # Get incidents with pagination info
     result = getIncidents(start, end, state, type, self_report_status, cursor, direction, page_size, skip_cache.lower() == "true")
@@ -158,6 +205,9 @@ def get_incidents():
     incidents = result.get("incidents", [])
     pagination = result.get("pagination", {})
     
+    if not is_admin:
+        incidents = _strip_private_fields(incidents)
+
     # Handle potential Sentinel type in the created_on field
     for incident in incidents:
         if isinstance(incident, dict) and 'created_on' in incident and incident['created_on'] == SERVER_TIMESTAMP:
@@ -255,6 +305,7 @@ def get_stats():
     # total: { "location": count } : total per state, not filtered by state
     # insight: { "location": {"news": count, "self_report": count} } : breakdown by type
     start_date, end_date, state, type, self_report_status, _, _ = _getCommonArgs()
+    _require_admin_for_status(request, self_report_status)
     # If the caller didn't supply a `start`, _getCommonArgs falls back to the
     # project-wide default of 2019-11-01, which forces /stats to aggregate
     # ~7 years of incidents on every cold call. For /stats specifically that
