@@ -246,8 +246,23 @@ def upsert_incident():
         # Admins are required to create 'news' incidents or update any existing incident
         if incident_type == 'news' or incident_data.get("id"):
             _check_is_admin(request)
+        elif not _is_admin(request):
+            # Public self-report submissions always start unreviewed; only
+            # admins may set moderation or publishing state.
+            for field in ("self_report_status", "approved_by", "approved_on", "publish_status"):
+                incident_data.pop(field, None)
 
         incident_id = firestore.incidents.upsert_incident(incident_data=incident_data)
+
+        # Notify subscribers right away when a news incident is added or a
+        # self-report is approved. publish_incident skips anything not
+        # publishable or already published, and the /publish_incidents cron
+        # retries anything that fails here, so never fail the request on it.
+        try:
+            incident_publisher.publish_incident_by_id(incident_id)
+        except Exception as e:
+            print(f"Immediate publish failed for incident {incident_id}: {e}")
+
         return jsonify({
             "message": "Incident reported successfully.",
             "incident_id": str(incident_id)
