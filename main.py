@@ -37,8 +37,26 @@ from google.cloud.firestore_v1 import SERVER_TIMESTAMP
 # [END gae_python38_datastore_store_and_fetch_user_times]
 app = Flask(__name__)
 # cors = CORS(app, resources={r"/*": {"origins": "*"}})
-cors = CORS(app)
+# Cache CORS preflight responses for 24h to avoid repeated OPTIONS round-trips.
+cors = CORS(app, max_age=86400)
 firebase_request_adapter = requests.Request()
+
+
+def _json_response(payload, cacheable: bool = False):
+    """Build a JSON response with appropriate HTTP caching headers.
+
+    Public read-only responses get Cache-Control + ETag (supporting 304 Not
+    Modified). Admin or uncached responses explicitly opt out of shared caching
+    so private fields and unreviewed self-reports are never cached by proxies.
+    """
+    resp = jsonify(payload)
+    if cacheable:
+        resp.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=3600"
+        resp.add_etag()
+        resp.make_conditional(request)
+    else:
+        resp.headers["Cache-Control"] = "private, no-store"
+    return resp
 
 
 def _check_is_admin(request) -> bool:
@@ -220,10 +238,20 @@ def get_incidents():
     translated_incidents = translate_incidents(incidents, lang)
     clean_translated = clean_unused_translation(translated_incidents, lang)
     
-    return {
-        "incidents": clean_translated,
-        "pagination": pagination,
-    }
+    is_public_cacheable = (
+        not is_admin
+        and skip_cache.lower() != "true"
+        and self_report_status in PUBLIC_SELF_REPORT_STATUSES
+        and ("lang" in request.args or not request.cookies.get("lang"))
+    )
+
+    return _json_response(
+        {
+            "incidents": clean_translated,
+            "pagination": pagination,
+        },
+        cacheable=is_public_cacheable,
+    )
 
 
 @app.route("/incidents/<id>", methods=["DELETE"])
@@ -414,17 +442,25 @@ def get_stats():
             "self_report": breakdown["self_report"]
         }
 
-    return {
-        # EXISTING FIELDS - Keep for production backward compatibility
-        "stats": stats, 
-        "total": total, 
-        "monthly_stats": monthly_stats,
-        
-        # NEW EXTENSIBLE FIELDS - For new self-report feature
-        "daily_statistics": daily_statistics,
-        "monthly_statistics": monthly_statistics,
-        "insights": insights
-    }
+    is_public_cacheable = (
+        self_report_status in PUBLIC_SELF_REPORT_STATUSES
+        and not request.headers.get("Authorization")
+    )
+
+    return _json_response(
+        {
+            # EXISTING FIELDS - Keep for production backward compatibility
+            "stats": stats,
+            "total": total,
+            "monthly_stats": monthly_stats,
+
+            # NEW EXTENSIBLE FIELDS - For new self-report feature
+            "daily_statistics": daily_statistics,
+            "monthly_statistics": monthly_statistics,
+            "insights": insights,
+        },
+        cacheable=is_public_cacheable,
+    )
 
 
 @app.route("/publish_incidents")
