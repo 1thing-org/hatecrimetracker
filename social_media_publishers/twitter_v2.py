@@ -10,6 +10,7 @@ from social_media_publishers.publisher import (
     SOCIAL_PUBLISH_SINCE,
     Publisher,
     incident_title,
+    incident_url,
     truncate,
 )
 
@@ -32,8 +33,9 @@ def tweet_text(incident) -> str:
     location = incident.incident_location or ""
     date = incident.incident_time.strftime("%m/%d/%Y")
     head = f"{location} - {date}: " if location else f"{date}: "
-    tail = f"\n{SITE_URL} {HASHTAG}"
-    tail_chars = len(tail) - len(SITE_URL) + TCO_URL_CHARS
+    link = incident_url(incident)
+    tail = f"\n{link} {HASHTAG}"
+    tail_chars = len(tail) - len(link) + TCO_URL_CHARS
     title = truncate(incident_title(incident), MAX_TWEET_CHARS - len(head) - tail_chars)
     return head + title + tail
 

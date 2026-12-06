@@ -10,6 +10,7 @@ from social_media_publishers.publisher import (
     SOCIAL_PUBLISH_SINCE,
     Publisher,
     incident_title,
+    incident_url,
     truncate,
 )
 
@@ -68,7 +69,7 @@ def post_body(incident) -> dict:
         },
         "content": {
             "article": {
-                "source": SITE_URL,
+                "source": incident_url(incident),
                 "title": "Anti-Asian Hate Crime Tracker",
                 "description": "Check more anti-Asian hate incidents at the Hate Crime Tracker.",
             }
