@@ -86,10 +86,17 @@ TWITTER_CRED = {"api_key": "k", "api_key_secret": "s", "access_token": "t", "acc
 
 
 def test_tweet_fits_in_280_characters():
-    text = twitter_v2.tweet_text(FakeIncident(title="x" * 400))
-    counted = len(text) - len(twitter_v2.SITE_URL) + twitter_v2.TCO_URL_CHARS
+    incident = FakeIncident(id="inc-42", title="x" * 400)
+    expected_link = f"{twitter_v2.SITE_URL}/incidents/inc-42"
+    text = twitter_v2.tweet_text(incident)
+    counted = len(text) - len(expected_link) + twitter_v2.TCO_URL_CHARS
     assert counted == twitter_v2.MAX_TWEET_CHARS
     assert text.startswith("NY - 12/01/2026: xxx") and "…" in text
+    assert text.endswith(f"{expected_link} #1thingagainstracism")
+
+
+def test_tweet_falls_back_to_site_url_without_id():
+    text = twitter_v2.tweet_text(FakeIncident(id=None))
     assert text.endswith(f"{twitter_v2.SITE_URL} #1thingagainstracism")
 
 
@@ -143,10 +150,11 @@ def test_linkedin_posts_as_the_organization():
     pub = linkedin.LinkedIn(client=secret_client())
     with mock.patch.object(linkedin.requests, "post",
                            return_value=response(201, headers={"x-restli-id": "urn:li:share:1"})) as post:
-        assert pub.publish(FakeIncident()) is not None
+        assert pub.publish(FakeIncident(id="inc-99")) is not None
     kwargs = post.call_args.kwargs
     assert post.call_args.args[0] == linkedin.API_URL
     assert kwargs["json"]["author"] == linkedin.AUTHOR
+    assert kwargs["json"]["content"]["article"]["source"] == f"{linkedin.SITE_URL}/incidents/inc-99"
     assert kwargs["headers"]["LinkedIn-Version"] == linkedin.LINKEDIN_VERSION
     assert kwargs["headers"]["Authorization"] == "Bearer old"
 

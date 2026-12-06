@@ -29,6 +29,15 @@ def publish_reference_time(incident):
     return as_naive_utc(incident.created_on)
 
 
+def incident_url(incident) -> str:
+    incident_id = getattr(incident, "id", None)
+    if not incident_id and hasattr(incident, "to_dict"):
+        incident_id = (incident.to_dict() or {}).get("id")
+    if incident_id:
+        return f"{SITE_URL}/incidents/{incident_id}"
+    return SITE_URL
+
+
 def incident_title(incident) -> str:
     if incident.title:
         return incident.title
