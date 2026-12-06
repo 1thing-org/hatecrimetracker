@@ -590,13 +590,33 @@ def register_token():
     res = add_token(deviceId, token)
     return {"success": True}
 
-# Admin-only endpoint to view user reported incident details that may including private contact information
+# Single-incident detail endpoint used by push notification deep links,
+# shareable web incident pages (/incidents/<id>), and admin review.
+# News incidents and approved self-reports are publicly readable (with PII and
+# internal fields stripped); unreviewed/rejected self-reports return 404 to
+# non-admins so their existence is not exposed.
 @app.route('/incidents/<id>', methods=['GET'])
 def get_incident(id):
     try:
-        _check_is_admin(request)
-        response, code = get_incident_by_id(id)
-        return jsonify(response), code
+        incident, code = get_incident_by_id(id)
+        if code != 200:
+            return jsonify(incident), code
+
+        is_admin = _is_admin(request)
+        doc_type = incident.get("type", "news")
+        if doc_type == "self_report" and incident.get("self_report_status") != "approved" and not is_admin:
+            return jsonify({"error": "Incident not found", "incident_id": id}), 404
+
+        lang = _get_lang(request)
+        translated = translate_incidents([incident], lang)
+        cleaned = clean_unused_translation(translated, lang)
+        projected = _project_incidents(cleaned, is_admin)[0]
+
+        is_public_cacheable = (
+            not is_admin
+            and ("lang" in request.args or not request.cookies.get("lang"))
+        )
+        return _json_response(projected, cacheable=is_public_cacheable)
     except Exception as e:
         print(f"Error in get_incident endpoint: {str(e)}")
         return jsonify({"error": "Internal server error"}), 500
