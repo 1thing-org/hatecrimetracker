@@ -15,7 +15,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-test.txt
+
+      - name: Check Python syntax
+        run: python3 -m py_compile main.py
+
+      - name: Run unit tests
+        run: pytest -v tests
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     env:
       GCP_PROJECT: hate-crime-tracker
@@ -25,9 +51,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Check Python syntax
-        run: python3 -m py_compile main.py
 
       - name: Verify GCP credentials are configured
         if: env.HAS_WIF != 'true' && env.HAS_SA_KEY != 'true'

@@ -8,9 +8,14 @@ import os
 import sys
 import types
 
+from unittest.mock import MagicMock
+
+import google.cloud.translate
 from cachetools import TTLCache
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+google.cloud.translate.TranslationServiceClient = MagicMock()
 
 _cachemanager = types.ModuleType("firestore.cachemanager")
 _cachemanager.ADMIN_CACHE = TTLCache(maxsize=128, ttl=60)
