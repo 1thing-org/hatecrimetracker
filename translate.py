@@ -94,15 +94,15 @@ def clean_unused_translation(orig_incidents, target_lang):
     for orig_incident in orig_incidents:
         incident = orig_incident.copy()
         if is_en:
-            incident['title_translate'] = {}
-            incident['abstract_translate'] = {}
+            incident.pop('title_translate', None)
+            incident.pop('abstract_translate', None)
         else:
-            if "title_translate" in incident:
-                incident['title_translate'] = {
-                    target_lang : incident['title_translate'].get(target_lang, "")
-                }
-            incident['abstract_translate'] = {
-                target_lang : incident['abstract_translate'].get(target_lang, "")
-            }
+            for field in ('title_translate', 'abstract_translate'):
+                translations = incident.get(field)
+                translated_val = translations.get(target_lang) if isinstance(translations, dict) else None
+                if translated_val:
+                    incident[field] = {target_lang: translated_val}
+                else:
+                    incident.pop(field, None)
         cleaned_incidents.append(incident)
     return cleaned_incidents
