@@ -168,6 +168,19 @@ def _get_pagination_info(db, collection_name, first_result, last_result, start, 
     
     return has_next, has_prev
 
+def _to_naive_utc(dt):
+    """Normalize a datetime (naive or tz-aware) to naive UTC for safe comparison."""
+    if dt is None:
+        return None
+    if isinstance(dt, str):
+        dt = dateparser.parse(dt)
+        if dt is None:
+            return None
+    if getattr(dt, "tzinfo", None) is not None:
+        return dt.replace(tzinfo=None)
+    return dt
+
+
 @cached(cache=INCIDENT_CACHE, key=get_query_cache_key)
 def queryIncidents(start: datetime, end: datetime, state="", type="", self_report_status="", page_size=10, cursor=None, direction="forward"):
     # Validate inputs
@@ -183,10 +196,56 @@ def queryIncidents(start: datetime, end: datetime, state="", type="", self_repor
         page_size = 10
     
     # Set end time to end of day
-    if end: end_time = datetime(end.year, end.month, end.day, 23, 59, 59)
+    end_time = datetime(end.year, end.month, end.day, 23, 59, 59) if end else None
     
     db = firestore.Client()
     collection_name = Incident.Meta.collection_name
+
+    # Fast path for self_report queries without a cursor:
+    # Firestore's automatic single-field index on `type` lets us read only
+    # self-report documents instead of streaming the entire news collection
+    # and discarding ~99% of rows in Python. Sorting and date/state filtering
+    # happen in-memory on the small self-report set, and we avoid the two
+    # extra _get_pagination_info round-trips.
+    if type == "self_report" and not cursor:
+        start_naive = _to_naive_utc(start)
+        end_naive = _to_naive_utc(end_time)
+        results = []
+        for doc in db.collection(collection_name).where("type", "==", "self_report").stream():
+            doc_dict = doc.to_dict()
+            doc_dict['id'] = doc.id
+            if not _should_include_incident(doc_dict, type, self_report_status):
+                continue
+            if state and doc_dict.get("incident_location") != state:
+                continue
+            inc_time = _to_naive_utc(doc_dict.get("incident_time"))
+            if start_naive and (inc_time is None or inc_time < start_naive):
+                continue
+            if end_naive and (inc_time is None or inc_time > end_naive):
+                continue
+            results.append(doc_dict)
+
+        results.sort(
+            key=lambda d: _to_naive_utc(d.get("incident_time")) or datetime.min,
+            reverse=(direction != "backward"),
+        )
+        has_next = len(results) > page_size
+        results = results[:page_size]
+        if direction == "backward":
+            results.reverse()
+
+        last_doc = results[-1] if results else None
+        return {
+            "incidents": results,
+            "pagination": {
+                "has_next": has_next,
+                "has_prev": False,
+                "next_cursor": {"id": last_doc['id']} if last_doc and has_next else None,
+                "prev_cursor": None,
+                "page_size": page_size,
+                "count": len(results),
+            },
+        }
     
     # Base query
     query = db.collection(collection_name)
