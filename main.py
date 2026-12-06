@@ -80,6 +80,61 @@ PUBLIC_SELF_REPORT_STATUSES = ("", "approved")
 # Reporter contact details on self-reports. Only admins may see these.
 PRIVATE_INCIDENT_FIELDS = ("contact_name", "email", "phone")
 
+# Fields returned on public /incidents responses (strict allowlist).
+# Excludes internal bookkeeping (publish_status, created_on, approved_on,
+# parent, key), admin metadata (created_by, incident_source, approved_by,
+# self_report_status, comment, reporter*), and reporter PII.
+PUBLIC_INCIDENT_FIELDS = frozenset((
+    "id",
+    "type",
+    "incident_time",
+    "incident_location",
+    "title",
+    "title_translate",
+    "abstract",
+    "abstract_translate",
+    "url",
+    "donation_link",
+    "police_tip_line",
+    "help_the_victim",
+    "attachments",
+))
+
+# Additional fields needed by the admin review & edit UIs. Still omits
+# internal-only fields (publish_status, created_on, approved_on, parent, key).
+ADMIN_INCIDENT_FIELDS = PUBLIC_INCIDENT_FIELDS | frozenset((
+    "created_by",
+    "incident_source",
+    "self_report_status",
+    "approved_by",
+    "reviewer",
+    "reporter_id",
+    "reporter",
+    "comment",
+    "contact_name",
+    "email",
+    "phone",
+))
+
+# Optional fields omitted from JSON when None / "" / [] / {} to shrink payloads.
+_OMIT_WHEN_EMPTY_FIELDS = frozenset((
+    "title_translate",
+    "abstract_translate",
+    "url",
+    "donation_link",
+    "police_tip_line",
+    "help_the_victim",
+    "attachments",
+    "approved_by",
+    "reviewer",
+    "reporter_id",
+    "reporter",
+    "comment",
+    "contact_name",
+    "email",
+    "phone",
+))
+
 
 def _require_admin_for_status(request, self_report_status):
     if self_report_status not in PUBLIC_SELF_REPORT_STATUSES:
@@ -93,6 +148,27 @@ def _strip_private_fields(incidents):
         if isinstance(incident, dict) else incident
         for incident in incidents
     ]
+
+
+def _project_incidents(incidents, is_admin: bool):
+    """Return slimmed copies containing only fields used by the caller."""
+    allowed = ADMIN_INCIDENT_FIELDS if is_admin else PUBLIC_INCIDENT_FIELDS
+    projected = []
+    for incident in incidents:
+        if not isinstance(incident, dict):
+            projected.append(incident)
+            continue
+        slim = {}
+        for k, v in incident.items():
+            if k not in allowed:
+                continue
+            if v is None:
+                continue
+            if k in _OMIT_WHEN_EMPTY_FIELDS and v in ("", [], {}):
+                continue
+            slim[k] = v
+        projected.append(slim)
+    return projected
 
 
 @app.errorhandler(PermissionError)
@@ -237,6 +313,7 @@ def get_incidents():
     # Translate incidents
     translated_incidents = translate_incidents(incidents, lang)
     clean_translated = clean_unused_translation(translated_incidents, lang)
+    projected_incidents = _project_incidents(clean_translated, is_admin)
     
     is_public_cacheable = (
         not is_admin
@@ -247,7 +324,7 @@ def get_incidents():
 
     return _json_response(
         {
-            "incidents": clean_translated,
+            "incidents": projected_incidents,
             "pagination": pagination,
         },
         cacheable=is_public_cacheable,
@@ -447,8 +524,15 @@ def get_stats():
         and not request.headers.get("Authorization")
     )
 
-    return _json_response(
-        {
+    compact = request.args.get("compact", "").lower() in ("1", "true", "yes")
+    if compact:
+        payload = {
+            "daily_statistics": daily_statistics,
+            "monthly_statistics": monthly_statistics,
+            "insights": insights,
+        }
+    else:
+        payload = {
             # EXISTING FIELDS - Keep for production backward compatibility
             "stats": stats,
             "total": total,
@@ -458,9 +542,9 @@ def get_stats():
             "daily_statistics": daily_statistics,
             "monthly_statistics": monthly_statistics,
             "insights": insights,
-        },
-        cacheable=is_public_cacheable,
-    )
+        }
+
+    return _json_response(payload, cacheable=is_public_cacheable)
 
 
 @app.route("/publish_incidents")
