@@ -15,12 +15,14 @@
 import calendar
 from datetime import datetime, timedelta, date
 import dateparser
+import html
 from logging import error
 from time import time
+from urllib.parse import quote
 from translate import translate_incidents, clean_unused_translation
 
 import google.oauth2.id_token
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, make_response
 from flask_cors import CORS
 from google.auth.transport import Response, requests
 
@@ -620,6 +622,135 @@ def get_incident(id):
     except Exception as e:
         print(f"Error in get_incident endpoint: {str(e)}")
         return jsonify({"error": "Internal server error"}), 500
+
+
+SITE_ORIGIN = "https://hatecrimetracker.1thing.org"
+DEFAULT_SHARE_IMAGE = f"{SITE_ORIGIN}/images/hatecrimetracker_image.png"
+_VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".avi", ".wmv", ".mkv", ".webm", ".3gp")
+
+
+def _pick_share_image(incident: dict) -> str:
+    """Return the first non-video attachment image URL, or the default banner."""
+    attachments = incident.get("attachments")
+    if isinstance(attachments, list):
+        for url in attachments:
+            if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+                continue
+            path_part = url.split("?", 1)[0].lower()
+            if not path_part.endswith(_VIDEO_EXTENSIONS):
+                return url
+    return DEFAULT_SHARE_IMAGE
+
+
+def _pick_translated_field(incident: dict, field: str) -> str:
+    translated = incident.get(f"{field}_translate")
+    if isinstance(translated, dict):
+        for val in translated.values():
+            if val:
+                return str(val)
+    return str(incident.get(field) or "")
+
+
+@app.route('/share/<id>', methods=['GET'])
+def share_incident_preview(id):
+    """Render dynamic Open Graph / Twitter Card meta tags for social crawlers
+    (WeChat, X, LinkedIn, iMessage, Facebook) and redirect browsers to the
+    canonical web detail page at /incidents/<id>.
+    """
+    canonical_url = f"{SITE_ORIGIN}/incidents/{quote(id, safe='')}"
+    lang = _get_lang(request)
+    if "lang" in request.args and lang:
+        redirect_url = f"{canonical_url}?lang={quote(lang, safe='')}"
+    else:
+        redirect_url = canonical_url
+
+    try:
+        incident, code = get_incident_by_id(id)
+    except Exception as e:
+        print(f"Error in share_incident_preview: {e}")
+        incident, code = None, 500
+
+    if code != 200 or not isinstance(incident, dict):
+        not_found_html = (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<title>Incident Not Found - Anti-Asian Hate Crime Tracker</title>"
+            f"<meta http-equiv='refresh' content='0;url={html.escape(SITE_ORIGIN, quote=True)}'>"
+            "</head><body>"
+            f"<p>Incident not found. <a href='{html.escape(SITE_ORIGIN, quote=True)}'>Go to Anti-Asian Hate Crime Tracker</a></p>"
+            "</body></html>"
+        )
+        resp = make_response(not_found_html, 404 if code == 404 else 500)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+
+    doc_type = incident.get("type", "news")
+    if doc_type == "self_report" and incident.get("self_report_status") != "approved":
+        not_found_html = (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<title>Incident Not Found - Anti-Asian Hate Crime Tracker</title>"
+            f"<meta http-equiv='refresh' content='0;url={html.escape(SITE_ORIGIN, quote=True)}'>"
+            "</head><body>"
+            f"<p>Incident not found. <a href='{html.escape(SITE_ORIGIN, quote=True)}'>Go to Anti-Asian Hate Crime Tracker</a></p>"
+            "</body></html>"
+        )
+        resp = make_response(not_found_html, 404)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+
+    translated = translate_incidents([incident], lang)
+    cleaned = clean_unused_translation(translated, lang)
+    projected = _project_incidents(cleaned, False)[0]
+
+    raw_title = _pick_translated_field(projected, "title").strip()
+    if not raw_title:
+        raw_title = "User Reported Incident" if doc_type == "self_report" else "Incident Report"
+    full_title = f"{raw_title} - Anti-Asian Hate Crime Tracker"
+
+    raw_desc = _pick_translated_field(projected, "abstract").strip()
+    if not raw_desc:
+        raw_desc = "Track and report anti-Asian hate crimes and incidents across North America."
+    if len(raw_desc) > 220:
+        raw_desc = raw_desc[:217].rstrip() + "..."
+
+    image_url = _pick_share_image(projected)
+
+    esc_title = html.escape(full_title, quote=True)
+    esc_desc = html.escape(raw_desc, quote=True)
+    esc_canonical = html.escape(canonical_url, quote=True)
+    esc_redirect = html.escape(redirect_url, quote=True)
+    esc_image = html.escape(image_url, quote=True)
+
+    page_html = f"""<!doctype html>
+<html lang="{html.escape(lang or 'en', quote=True)}">
+<head>
+  <meta charset="utf-8" />
+  <title>{esc_title}</title>
+  <meta name="description" content="{esc_desc}" />
+  <link rel="canonical" href="{esc_canonical}" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Anti-Asian Hate Crime Tracker" />
+  <meta property="og:title" content="{esc_title}" />
+  <meta property="og:description" content="{esc_desc}" />
+  <meta property="og:url" content="{esc_canonical}" />
+  <meta property="og:image" content="{esc_image}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@1Thing_Org" />
+  <meta name="twitter:title" content="{esc_title}" />
+  <meta name="twitter:description" content="{esc_desc}" />
+  <meta name="twitter:image" content="{esc_image}" />
+  <meta http-equiv="refresh" content="0;url={esc_redirect}" />
+</head>
+<body>
+  <p>Redirecting to <a href="{esc_redirect}">{esc_title}</a>...</p>
+  <script>window.location.replace({redirect_url!r});</script>
+</body>
+</html>"""
+
+    resp = make_response(page_html, 200)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    return resp
+
 
 if __name__ == "__main__":
     # This is used when running locally only. When deploying to Google App
