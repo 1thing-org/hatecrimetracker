@@ -32,6 +32,7 @@ from firestore.incidents import deleteIncident, getIncidents, getStats, get_inci
 from firestore.tokens import add_token
 import incident_publisher
 import contact
+import self_report_notifier
 from google.cloud.firestore_v1 import SERVER_TIMESTAMP
 
 
@@ -351,6 +352,8 @@ def upsert_incident():
         if incident_type not in ['news', 'self_report']:
             return jsonify({"error": "Incident 'type' must be 'news' or 'self_report'."}), 400
 
+        is_new_self_report = incident_type == 'self_report' and not incident_data.get("id")
+
         # Admins are required to create 'news' incidents or update any existing incident
         if incident_type == 'news' or incident_data.get("id"):
             _check_is_admin(request)
@@ -361,6 +364,12 @@ def upsert_incident():
                 incident_data.pop(field, None)
 
         incident_id = firestore.incidents.upsert_incident(incident_data=incident_data)
+
+        if is_new_self_report:
+            try:
+                self_report_notifier.notify_new_self_report(incident_id, incident_data)
+            except Exception as e:
+                print(f"Self-report email alert failed for incident {incident_id}: {e}")
 
         # Notify subscribers right away when a news incident is added or a
         # self-report is approved. publish_incident skips anything not
