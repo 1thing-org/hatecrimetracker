@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from firestore.incidents import Incident
 
-SITE_URL = "https://hatecrimetracker.1thing.org"
+SITE_URL = "https://tracker.1thing.org"
 
 # Social media posting was off from mid-2023 until this date. Only
 # incidents created (or, for self-reports, approved) after it are posted,
