@@ -29,11 +29,11 @@ def test_share_preview_renders_og_meta_and_redirect_for_news(monkeypatch):
     assert "public, max-age=300" in resp.headers["Cache-Control"]
     assert 'property="og:title" content="Headline with &quot;Quotes&quot; &amp; &lt;Tags&gt; - Anti-Asian Hate Crime Tracker"' in body
     assert 'property="og:description" content="Detailed summary of the incident."' in body
-    assert 'property="og:url" content="https://hatecrimetracker.1thing.org/incidents/news-42"' in body
+    assert 'property="og:url" content="https://tracker.1thing.org/incidents/news-42"' in body
     # Skips .mp4 video and picks the first image attachment
     assert 'property="og:image" content="https://cdn.example.com/photo.jpg"' in body
     assert 'name="twitter:card" content="summary_large_image"' in body
-    assert 'content="0;url=https://hatecrimetracker.1thing.org/incidents/news-42"' in body
+    assert 'content="0;url=https://tracker.1thing.org/incidents/news-42"' in body
 
 
 def test_share_preview_falls_back_to_default_image_and_preserves_lang(monkeypatch):
@@ -61,7 +61,7 @@ def test_share_preview_falls_back_to_default_image_and_preserves_lang(monkeypatc
     assert resp.status_code == 200
     assert 'property="og:title" content="User Reported Incident - Anti-Asian Hate Crime Tracker"' in body
     assert f'property="og:image" content="{main.DEFAULT_SHARE_IMAGE}"' in body
-    assert "https://hatecrimetracker.1thing.org/incidents/sr-9?lang=zh_CN" in body
+    assert "https://tracker.1thing.org/incidents/sr-9?lang=zh_CN" in body
 
 
 def test_share_preview_hides_unapproved_self_report(monkeypatch):

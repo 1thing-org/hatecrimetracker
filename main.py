@@ -624,7 +624,7 @@ def get_incident(id):
         return jsonify({"error": "Internal server error"}), 500
 
 
-SITE_ORIGIN = "https://hatecrimetracker.1thing.org"
+SITE_ORIGIN = "https://tracker.1thing.org"
 DEFAULT_SHARE_IMAGE = f"{SITE_ORIGIN}/images/hatecrimetracker_image.png"
 _VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".avi", ".wmv", ".mkv", ".webm", ".3gp")
 

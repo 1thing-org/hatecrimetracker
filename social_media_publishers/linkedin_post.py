@@ -43,7 +43,7 @@ small thing at a time. Together, we can eventually gain the racial equality we d
 #StopAAPIHate #1ThingAgainstRacism
 '''
 
-link = 'https://hatecrimetracker.1thing.org/'
+link = 'https://tracker.1thing.org/'
 link_text = 'Anti-Asian Hate Crime Tracker'
 link_message = "We're working on a new website to track anti-Asian hate crimes. Check it out!"
  
