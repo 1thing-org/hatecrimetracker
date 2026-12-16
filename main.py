@@ -19,7 +19,12 @@ import html
 from logging import error
 from time import time
 from urllib.parse import quote
-from translate import translate_incidents, clean_unused_translation
+from translate import (
+    translate_incidents,
+    clean_unused_translation,
+    translate_incident_by_id,
+    normalize_lang,
+)
 
 import google.oauth2.id_token
 from flask import Flask, render_template, request, jsonify, make_response
@@ -362,6 +367,15 @@ def upsert_incident():
 
         incident_id = firestore.incidents.upsert_incident(incident_data=incident_data)
 
+        # Pre-translate newly created or updated incidents into all supported
+        # languages so web, mobile, and localized push notifications immediately
+        # have fresh translations. Best-effort: never fail the request if Cloud
+        # Translate is temporarily unavailable.
+        try:
+            translate_incident_by_id(incident_id)
+        except Exception as e:
+            print(f"Immediate translation failed for incident {incident_id}: {e}")
+
         # Notify subscribers right away when a news incident is added or a
         # self-report is approved. publish_incident skips anything not
         # publishable or already published, and the /publish_incidents cron
@@ -582,14 +596,17 @@ def contact_us():
 
 @app.route("/token", methods=["PUT"])
 def register_token():
-    deviceId = request.get_json().get("deviceId", None)
-    token = request.get_json().get("token", None)
+    payload = request.get_json() or {}
+    deviceId = payload.get("deviceId", None)
+    token = payload.get("token", None)
+    raw_lang = payload.get("lang", None)
     if not deviceId:
         raise ValueError("No deviceId detected")
     if not token:
         raise ValueError("No token detected")
 
-    res = add_token(deviceId, token)
+    lang = normalize_lang(raw_lang) if raw_lang else None
+    res = add_token(deviceId, token, lang=lang)
     return {"success": True}
 
 # Single-incident detail endpoint used by push notification deep links,

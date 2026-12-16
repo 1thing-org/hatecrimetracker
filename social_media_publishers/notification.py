@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from social_media_publishers.publisher import Publisher, as_naive_utc, incident_title, publish_reference_time, truncate
 from firestore.incidents import Incident
 from firestore.tokens import Token, delete_token
+import translate as translate_mod
 
 from exponent_server_sdk import (
     DeviceNotRegisteredError,
@@ -14,12 +15,113 @@ from exponent_server_sdk import (
 # Keep notification bodies short; iOS truncates around this length anyway.
 MAX_BODY_CHARS = 178
 
+# Localized fallback titles for self-reported incidents without an explicit title.
+_SELF_REPORT_TITLE_TEMPLATES = {
+    "en": "New user-reported incident in {loc}",
+    "zh-CN": "{loc} 有新的用户上报事件",
+    "zh-TW": "{loc} 有新的用戶回報事件",
+    "ja": "{loc}で新しいユーザー報告の事件がありました",
+    "ko": "{loc}에서 새로운 사용자 제보 사건이 접수되었습니다",
+    "vi": "Sự cố mới do người dùng báo cáo tại {loc}",
+    "fil": "Bagong insidenteng iniulat ng user sa {loc}",
+    "th": "มีรายงานเหตุการณ์ใหม่จากผู้ใช้ใน {loc}",
+    "hi": "{loc} में उपयोगकर्ता द्वारा रिपोर्ट की गई नई घटना",
+    "bn": "{loc}-এ ব্যবহারকারীর রিপোর্ট করা নতুন ঘটনা",
+    "km": "ករណីថ្មីដែលរាយការណ៍ដោយអ្នកប្រើនៅ {loc}",
+    "mn": "{loc} дахь хэрэглэгчийн мэдээлсэн шинэ тохиолдол",
+    "my-MM": "{loc} တွင် အသုံးပြုသူတိုင်ကြားသော ဖြစ်စဉ်အသစ်",
+    "si": "{loc} හි පරිශීලකයෙකු වාර්තා කළ නව සිදුවීමක්",
+}
 
-_notification_title = incident_title
+_SELF_REPORT_TITLE_NO_LOC = {
+    "en": "New user-reported incident",
+    "zh-CN": "有新的用户上报事件",
+    "zh-TW": "有新的用戶回報事件",
+    "ja": "新しいユーザー報告の事件",
+    "ko": "새로운 사용자 제보 사건",
+    "vi": "Sự cố mới do người dùng báo cáo",
+    "fil": "Bagong insidenteng iniulat ng user",
+    "th": "มีรายงานเหตุการณ์ใหม่จากผู้ใช้",
+    "hi": "उपयोगकर्ता द्वारा रिपोर्ट की गई नई घटना",
+    "bn": "ব্যবহারকারীর রিপোর্ট করা নতুন ঘটনা",
+    "km": "ករណីថ្មីដែលរាយការណ៍ដោយអ្នកប្រើ",
+    "mn": "Хэрэглэгчийн мэдээлсэн шинэ тохиолдол",
+    "my-MM": "အသုံးပြုသူတိုင်ကြားသော ဖြစ်စဉ်အသစ်",
+    "si": "පරිශීලකයෙකු වාර්තා කළ නව සිදුවීමක්",
+}
 
 
-def _notification_body(incident) -> str:
-    return truncate(incident.abstract, MAX_BODY_CHARS)
+def _translated_field(incident, field_name: str, lang: str):
+    if not lang or lang == "en":
+        return None
+    mapping = getattr(incident, field_name, None)
+    if isinstance(mapping, dict):
+        val = mapping.get(lang)
+        if val:
+            return str(val).strip()
+    return None
+
+
+def _notification_title(incident, lang: str = "en") -> str:
+    norm_lang = translate_mod.normalize_lang(lang)
+    translated = _translated_field(incident, "title_translate", norm_lang)
+    if translated:
+        return translated
+    raw_title = (getattr(incident, "title", None) or "").strip()
+    if raw_title:
+        return raw_title
+    if getattr(incident, "type", None) == "self_report" and norm_lang != "en":
+        loc = getattr(incident, "incident_location", None)
+        if loc and norm_lang in _SELF_REPORT_TITLE_TEMPLATES:
+            return _SELF_REPORT_TITLE_TEMPLATES[norm_lang].format(loc=loc)
+        if not loc and norm_lang in _SELF_REPORT_TITLE_NO_LOC:
+            return _SELF_REPORT_TITLE_NO_LOC[norm_lang]
+    return incident_title(incident)
+
+
+def _notification_body(incident, lang: str = "en") -> str:
+    norm_lang = translate_mod.normalize_lang(lang)
+    translated = _translated_field(incident, "abstract_translate", norm_lang)
+    text = translated if translated else getattr(incident, "abstract", "")
+    return truncate(text, MAX_BODY_CHARS)
+
+
+def _ensure_incident_translations(incident, langs):
+    """Best-effort on-the-fly translation for any requested push language not
+    already present on `incident`. Never raises so push delivery is never
+    blocked by a transient Cloud Translate error.
+    """
+    needed = []
+    for raw_lang in langs:
+        lang = translate_mod.normalize_lang(raw_lang)
+        if lang == "en":
+            continue
+        has_title = bool(getattr(incident, "title", None))
+        has_abstract = bool(getattr(incident, "abstract", None))
+        title_ok = (not has_title) or bool(_translated_field(incident, "title_translate", lang))
+        abstract_ok = (not has_abstract) or bool(_translated_field(incident, "abstract_translate", lang))
+        if not (title_ok and abstract_ok):
+            needed.append(lang)
+
+    if not needed:
+        return
+
+    inc_dict = {
+        "title": getattr(incident, "title", None),
+        "abstract": getattr(incident, "abstract", None),
+        "title_translate": dict(getattr(incident, "title_translate", None) or {}),
+        "abstract_translate": dict(getattr(incident, "abstract_translate", None) or {}),
+    }
+    for lang in needed:
+        try:
+            translate_mod.translate_batch([inc_dict], lang)
+        except Exception as e:
+            print(f"Push notification translation to {lang} failed (falling back to English): {e}")
+
+    if inc_dict["title_translate"]:
+        incident.title_translate = inc_dict["title_translate"]
+    if inc_dict["abstract_translate"]:
+        incident.abstract_translate = inc_dict["abstract_translate"]
 
 
 _as_naive_utc = as_naive_utc
@@ -37,9 +139,9 @@ class PushNotification(Publisher):
         self.push_client = PushClient()
 
     def publish(self, incident: Incident) -> datetime:
-        """Send the incident to every eligible device. Returns the publish
-        time, or None if nothing could be delivered to Expo (so the cron
-        retries later)."""
+        """Send the incident to every eligible device in its preferred language
+        (falling back to English). Returns the publish time, or None if nothing
+        could be delivered to Expo (so the cron retries later)."""
         cutoff = self._notify_cutoff(incident)
         token_index = {}
         for token in Token.collection.fetch():
@@ -58,16 +160,24 @@ class PushNotification(Publisher):
             print("No eligible devices to notify.")
             return datetime.now()
 
+        requested_langs = {
+            translate_mod.normalize_lang(getattr(tok_doc, "lang", None))
+            for tok_doc in token_index.values()
+        }
+        _ensure_incident_translations(incident, requested_langs)
+
         incident_id = incident.to_dict().get("id")
-        push_messages = [
-            PushMessage(
-                to=token_str,
-                title=_notification_title(incident),
-                body=_notification_body(incident),
-                data={"incident_id": incident_id, "type": incident.type or "news"},
+        push_messages = []
+        for token_str, tok_doc in token_index.items():
+            device_lang = translate_mod.normalize_lang(getattr(tok_doc, "lang", None))
+            push_messages.append(
+                PushMessage(
+                    to=token_str,
+                    title=_notification_title(incident, device_lang),
+                    body=_notification_body(incident, device_lang),
+                    data={"incident_id": incident_id, "type": incident.type or "news"},
+                )
             )
-            for token_str in token_index
-        ]
         print(f"Sending {len(push_messages)} push notifications for incident {incident_id} ...")
         tickets = []
         self._send_with_experience_split(push_messages, token_index, tickets)

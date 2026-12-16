@@ -367,6 +367,11 @@ def upsert_incident(incident_data: dict, to_flush_cache=True):
         if incident.type == "self_report":
             incident.self_report_status = "new"
         
+    # Track whether translatable source text changed on an update so stale
+    # translations are cleared (and unchanged translations are preserved).
+    prev_title = getattr(incident, "title", None) if is_update else None
+    prev_abstract = getattr(incident, "abstract", None) if is_update else None
+
     # Common required fields
     incident.incident_time = dateparser.parse(incident_data["incident_time"]) if isinstance(incident_data["incident_time"], str) else incident_data["incident_time"]
     incident.incident_location = incident_data["incident_location"]
@@ -375,6 +380,8 @@ def upsert_incident(incident_data: dict, to_flush_cache=True):
     # Common optional fields
     if 'abstract_translate' in incident_data:
         incident.abstract_translate = incident_data["abstract_translate"]
+    elif is_update and incident.abstract != prev_abstract:
+        incident.abstract_translate = {}
     if 'publish_status' in incident_data:
         incident.publish_status = incident_data["publish_status"]
     if 'donation_link' in incident_data:
@@ -390,7 +397,10 @@ def upsert_incident(incident_data: dict, to_flush_cache=True):
         incident.incident_source = incident_data.get("incident_source")
         incident.created_by = incident_data.get("created_by")
         incident.title = incident_data.get("title")
-        incident.title_translate = incident_data.get("title_translate")
+        if 'title_translate' in incident_data:
+            incident.title_translate = incident_data.get("title_translate")
+        elif is_update and incident.title != prev_title:
+            incident.title_translate = {}
 
     # Self-report-specific fields
     if 'attachments' in incident_data:
