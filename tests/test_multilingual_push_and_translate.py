@@ -47,7 +47,11 @@ def test_translate_batch_handles_mixed_news_and_titleless_self_report(monkeypatc
             translations=[SimpleNamespace(translated_text=f"[{lang}] {c}") for c in contents]
         )
 
-    monkeypatch.setattr(translate.translate_api_client, "translate_text", fake_translate_text)
+    monkeypatch.setattr(
+        translate,
+        "translate_api_client",
+        SimpleNamespace(translate_text=fake_translate_text),
+    )
 
     batch = [
         {"id": "n1", "type": "news", "title": "Headline", "abstract": "News body"},
@@ -65,13 +69,15 @@ def test_translate_incident_by_id_translates_and_saves_once(monkeypatch):
     inc = {"id": "inc-1", "type": "news", "title": "Hello", "abstract": "World"}
     monkeypatch.setattr(translate, "get_incident_by_id", lambda _id: (inc, 200))
     monkeypatch.setattr(
-        translate.translate_api_client,
-        "translate_text",
-        lambda **kw: SimpleNamespace(
-            translations=[
-                SimpleNamespace(translated_text=f"[{kw['target_language_code']}] {c}")
-                for c in kw["contents"]
-            ]
+        translate,
+        "translate_api_client",
+        SimpleNamespace(
+            translate_text=lambda **kw: SimpleNamespace(
+                translations=[
+                    SimpleNamespace(translated_text=f"[{kw['target_language_code']}] {c}")
+                    for c in kw["contents"]
+                ]
+            )
         ),
     )
     saved = []
