@@ -91,7 +91,11 @@ translate_api_client = translate.TranslationServiceClient()
 LOCATION = "global"
 PROJECT_ID = get_current_project_id_auth()  # 'hate-crime-tracker'
 PARENT = f"projects/{PROJECT_ID}/locations/{LOCATION}"
-BATCH_SIZE = 50
+BATCH_SIZE = 20
+# Cloud Translate v3 translate_text enforces a 30,720 codepoint limit per request.
+# Keeping each batch under 15,000 characters avoids 400 InvalidArgument errors
+# when translating many incidents at once (e.g. first load in ja/ko).
+MAX_BATCH_CHARS = 15000
 
 print("Current project id:", PROJECT_ID)
 
@@ -108,6 +112,15 @@ def _needs_translation(incident: dict, target_lang: str) -> bool:
         if not isinstance(abstract_tr, dict) or not abstract_tr.get(target_lang):
             return True
     return False
+
+
+def _incident_char_count(incident: dict) -> int:
+    total = 0
+    if incident.get("title"):
+        total += len(str(incident["title"]))
+    if incident.get("abstract"):
+        total += len(str(incident["abstract"]))
+    return total
 
 
 def translate_batch(batch, target_lang):
@@ -160,6 +173,16 @@ def save_batch(batch):
         upsert_incident(incident)
 
 
+def _flush_translation_batch(batch, target_lang):
+    if not batch:
+        return
+    try:
+        translated = translate_batch(batch, target_lang)
+        save_batch(translated)
+    except Exception as e:
+        print(f"Failed to translate batch of {len(batch)} incidents to {target_lang}: {e}")
+
+
 # translate and save batch of incidents if the given language does not exist
 # do not translate en or en_US
 def translate_incidents(incidents, target_lang):
@@ -167,17 +190,21 @@ def translate_incidents(incidents, target_lang):
     if target_lang == "en":
         return incidents
     batch = []
+    batch_chars = 0
     for incident in incidents:
         if not _needs_translation(incident, target_lang):
             continue
-        batch.append(incident)
-        if len(batch) >= BATCH_SIZE:
-            batch = translate_batch(batch, target_lang)
-            save_batch(batch)
+        inc_chars = _incident_char_count(incident)
+        if batch and (
+            len(batch) >= BATCH_SIZE or batch_chars + inc_chars > MAX_BATCH_CHARS
+        ):
+            _flush_translation_batch(batch, target_lang)
             batch = []
-    if len(batch) > 0:
-        batch = translate_batch(batch, target_lang)
-        save_batch(batch)
+            batch_chars = 0
+        batch.append(incident)
+        batch_chars += inc_chars
+    if batch:
+        _flush_translation_batch(batch, target_lang)
     return incidents  # when translate batchs, incidents in incidents should be updated too
 
 
