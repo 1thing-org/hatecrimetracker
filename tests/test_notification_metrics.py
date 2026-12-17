@@ -57,7 +57,7 @@ def test_push_notification_logs_sent_metrics_by_language(capsys):
         title_translate = {"zh-CN": "标题"}
         abstract_translate = {"zh-CN": "摘要"}
         incident_location = "CA"
-        created_at = None
+        created_on = None
 
         def to_dict(self):
             return {"id": "inc-777"}
