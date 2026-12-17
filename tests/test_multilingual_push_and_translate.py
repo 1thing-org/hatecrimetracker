@@ -203,3 +203,52 @@ def test_push_notification_localized_self_report_fallback_title():
     assert notification._notification_title(inc, "zh-CN") == "NY 有新的用户上报事件"
     assert notification._notification_body(inc, "zh-CN") == "地铁上发生口头骚扰。"
     assert notification._notification_title(inc, "en") == "New user-reported incident in NY"
+
+
+def test_translate_incidents_splits_batches_by_char_budget(monkeypatch):
+    batch_sizes = []
+
+    def fake_translate_text(**kwargs):
+        contents = kwargs["contents"]
+        batch_sizes.append(sum(len(c) for c in contents))
+        lang = kwargs["target_language_code"]
+        return SimpleNamespace(
+            translations=[SimpleNamespace(translated_text=f"[{lang}] {c[:10]}") for c in contents]
+        )
+
+    monkeypatch.setattr(
+        translate,
+        "translate_api_client",
+        SimpleNamespace(translate_text=fake_translate_text),
+    )
+    monkeypatch.setattr(translate, "save_batch", lambda _b: None)
+    monkeypatch.setattr(translate, "MAX_BATCH_CHARS", 1000)
+
+    incidents = [
+        {"id": f"i{idx}", "title": "T" * 100, "abstract": "A" * 500}
+        for idx in range(4)
+    ]
+    translate.translate_incidents(incidents, "ja")
+
+    # Each incident is 600 chars, so MAX_BATCH_CHARS=1000 splits into 4 single-item batches
+    assert len(batch_sizes) == 4
+    assert all(size <= 1000 for size in batch_sizes)
+    assert all(inc["title_translate"]["ja"].startswith("[ja]") for inc in incidents)
+
+
+def test_translate_incidents_survives_batch_error(monkeypatch):
+    def failing_translate_text(**_kwargs):
+        raise RuntimeError("400 Text is too long")
+
+    monkeypatch.setattr(
+        translate,
+        "translate_api_client",
+        SimpleNamespace(translate_text=failing_translate_text),
+    )
+    monkeypatch.setattr(translate, "save_batch", lambda _b: None)
+
+    incidents = [{"id": "i1", "title": "Hello", "abstract": "World"}]
+    result = translate.translate_incidents(incidents, "ko")
+    assert result == incidents
+    assert "title_translate" not in result[0]
+
