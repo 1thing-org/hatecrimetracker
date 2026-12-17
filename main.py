@@ -16,6 +16,7 @@ import calendar
 from datetime import datetime, timedelta, date
 import dateparser
 import html
+import json
 from logging import error
 from time import time
 from urllib.parse import quote
@@ -608,6 +609,38 @@ def register_token():
     lang = normalize_lang(raw_lang) if raw_lang else None
     res = add_token(deviceId, token, lang=lang)
     return {"success": True}
+
+
+_ALLOWED_METRIC_PLATFORMS = {"ios", "android", "web"}
+
+
+@app.route("/metrics/notification-open", methods=["POST"])
+def record_notification_open():
+    payload = request.get_json(silent=True) or {}
+    incident_id = str(payload.get("incident_id") or "").strip()[:128]
+    if not incident_id:
+        return jsonify({"error": "Missing incident_id"}), 400
+
+    raw_platform = str(payload.get("platform") or "").strip().lower()
+    platform = raw_platform if raw_platform in _ALLOWED_METRIC_PLATFORMS else "unknown"
+    lang = normalize_lang(payload.get("lang"))
+
+    # Structured single-line JSON on stdout is parsed automatically into
+    # jsonPayload by App Engine / Cloud Logging for log-based metrics.
+    print(
+        json.dumps(
+            {
+                "severity": "INFO",
+                "event": "notification_open",
+                "incident_id": incident_id,
+                "platform": platform,
+                "lang": lang,
+            },
+            separators=(",", ":"),
+        ),
+        flush=True,
+    )
+    return jsonify({"success": True}), 200
 
 # Single-incident detail endpoint used by push notification deep links,
 # shareable web incident pages (/incidents/<id>), and admin review.
