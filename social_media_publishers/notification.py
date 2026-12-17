@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from social_media_publishers.publisher import Publisher, as_naive_utc, incident_title, publish_reference_time, truncate
 from firestore.incidents import Incident
@@ -186,7 +187,36 @@ class PushNotification(Publisher):
             return None
         ok, errors = self._handle_tickets(tickets, token_index)
         print(f"Push tickets: ok={ok} errors={errors}")
+        self._log_sent_metrics(incident_id, tickets, token_index)
         return datetime.now()
+
+    @staticmethod
+    def _log_sent_metrics(incident_id, tickets, token_index):
+        """Emit structured JSON logs to stdout so Cloud Logging / Cloud Monitoring
+        can track notification delivery counts by language."""
+        sent_by_lang = {}
+        for ticket in tickets:
+            try:
+                ticket.validate_response()
+            except Exception:
+                continue
+            tok_doc = token_index.get(ticket.push_message.to)
+            lang = translate_mod.normalize_lang(getattr(tok_doc, "lang", None))
+            sent_by_lang[lang] = sent_by_lang.get(lang, 0) + 1
+        for lang, count in sorted(sent_by_lang.items()):
+            print(
+                json.dumps(
+                    {
+                        "severity": "INFO",
+                        "event": "notification_sent",
+                        "incident_id": incident_id,
+                        "lang": lang,
+                        "sent_count": count,
+                    },
+                    separators=(",", ":"),
+                ),
+                flush=True,
+            )
 
     @staticmethod
     def _notify_cutoff(incident):
