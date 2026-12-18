@@ -56,8 +56,11 @@ class TwitterV2(Publisher):
             resource_owner_key=credential["access_token"],
             resource_owner_secret=credential["access_token_secret"],
         )
+        self._billing_blocked = False
 
     def publish(self, incident: Incident) -> datetime:
+        if self._billing_blocked:
+            return None
         print("Publish incident to twitter:", incident.id)
         try:
             response = self._oauth.post(API_URL, json={"text": tweet_text(incident)}, timeout=20)
@@ -66,6 +69,8 @@ class TwitterV2(Publisher):
             return None
         if response.status_code != 201:
             print("Twitter: failed to post:", response.status_code, response.text[:300])
+            if response.status_code == 402:
+                self._billing_blocked = True
             return None
         print("Twitter: posted", response.json().get("data", {}).get("id"))
         return datetime.utcnow()
