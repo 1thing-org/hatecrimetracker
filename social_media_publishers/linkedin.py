@@ -30,7 +30,8 @@ SECRET_NAME = "projects/46658644173/secrets/1thing_linkedin_credential"
 API_URL = "https://api.linkedin.com/rest/posts"
 TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken"
 # LinkedIn supports each API version for about a year; bump when it's retired.
-LINKEDIN_VERSION = "202510"
+# 202611 is supported through November 2027.
+LINKEDIN_VERSION = "202611"
 AUTHOR = "urn:li:organization:78324103"
 HASHTAGS = ("StopAsianHate", "StopAAPIHate")
 MAX_ABSTRACT_CHARS = 1000
@@ -92,6 +93,7 @@ class LinkedIn(Publisher):
         self._creds = json.loads(response.payload.data.decode("UTF-8"))
         if not self._creds.get("access_token"):
             raise RuntimeError("LinkedIn credential has no access_token")
+        self._auth_broken = False
 
     def _headers(self):
         return {
@@ -140,11 +142,16 @@ class LinkedIn(Publisher):
         return True
 
     def publish(self, incident: Incident) -> datetime:
+        if self._auth_broken:
+            return None
         print("LinkedIn: publishing incident", incident.id)
         body = post_body(incident)
         response = self._post(body)
-        if response is not None and response.status_code == 401 and self._refresh_access_token():
-            response = self._post(body)
+        if response is not None and response.status_code == 401:
+            if self._refresh_access_token():
+                response = self._post(body)
+            else:
+                self._auth_broken = True
         if response is None or response.status_code != 201:
             status = getattr(response, "status_code", None)
             text = getattr(response, "text", "")[:300]
