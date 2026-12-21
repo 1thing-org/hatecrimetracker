@@ -181,3 +181,35 @@ def test_linkedin_gives_up_when_refresh_fails():
 def test_linkedin_without_access_token_fails_to_start():
     with pytest.raises(RuntimeError):
         linkedin.LinkedIn(client=secret_client({"client_id": "c", "client_secret": "s"}))
+
+
+# ---------------------------------------------------------------- pause switch
+
+def test_disable_publishers_all_pauses_everything(monkeypatch):
+    monkeypatch.setenv("DISABLE_PUBLISHERS", "all")
+    factory = mock.Mock()
+    with mock.patch.object(
+        incident_publisher,
+        "_PUBLISHER_FACTORIES",
+        (("notification", factory), ("twitter", factory), ("linkedin", factory)),
+    ):
+        assert incident_publisher._publishers() == {}
+        assert incident_publisher.publish_incident_by_id("inc-1") == (0, 0)
+        assert incident_publisher.publish_incidents() == {"success": 0, "failed": 0}
+    factory.assert_not_called()
+
+
+def test_disable_publishers_single_target(monkeypatch):
+    monkeypatch.setenv("DISABLE_PUBLISHERS", "notification")
+    notif_factory = mock.Mock()
+    tw_factory = mock.Mock(return_value="tw-inst")
+    with mock.patch.object(
+        incident_publisher,
+        "_PUBLISHER_FACTORIES",
+        (("notification", notif_factory), ("twitter", tw_factory)),
+    ):
+        publishers = incident_publisher._publishers()
+    assert list(publishers) == ["twitter"]
+    notif_factory.assert_not_called()
+    tw_factory.assert_called_once()
+

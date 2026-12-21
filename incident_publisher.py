@@ -1,4 +1,5 @@
 from datetime import datetime
+import os
 from social_media_publishers.linkedin import LinkedIn
 from social_media_publishers.twitter_v2 import TwitterV2
 from social_media_publishers.notification import PushNotification
@@ -22,12 +23,31 @@ _PUBLISHER_FACTORIES = (
 )
 
 
+def _disabled_publishers():
+    """Return the set of target names disabled via DISABLE_PUBLISHERS.
+
+    Supports 'all' / '*' / 'true' / '1' to pause every publisher, or a
+    comma-separated list of targets such as 'notification' or 'twitter,linkedin'.
+    """
+    raw = os.environ.get("DISABLE_PUBLISHERS", "").strip().lower()
+    if not raw:
+        return set()
+    tokens = {tok.strip() for tok in raw.split(",") if tok.strip()}
+    if tokens & {"all", "*", "true", "1"}:
+        return {target for target, _ in _PUBLISHER_FACTORIES}
+    return tokens
+
+
 def _publishers():
     """Build every publisher that can start. One that can't (e.g. expired
     LinkedIn credentials) is left out for this run instead of stopping the
     others; its incidents stay unpublished and are retried next run."""
+    disabled = _disabled_publishers()
     publishers = {}
     for target, factory in _PUBLISHER_FACTORIES:
+        if target in disabled:
+            print(f"Publisher {target} is disabled via DISABLE_PUBLISHERS")
+            continue
         try:
             publishers[target] = factory()
         except Exception as e:
@@ -95,11 +115,14 @@ def publish_incident(incident, publishers=None):
 
 def publish_incident_by_id(incident_id):
     """Publish a single incident right after it was created or approved."""
+    publishers = _publishers()
+    if not publishers:
+        return 0, 0
     incident = Incident.collection.get(f"incident/{incident_id}")
     if not incident:
         print(f"publish_incident_by_id: incident {incident_id} not found")
         return 0, 0
-    return publish_incident(incident)
+    return publish_incident(incident, publishers)
 
 
 # check all incidents in database, and publish those have not yet been published yet
@@ -108,6 +131,9 @@ def publish_incidents():
     success = 0
     failed = 0
     publishers = _publishers()
+    if not publishers:
+        print("All publishers disabled or unavailable; skipping publish_incidents")
+        return {"success": 0, "failed": 0}
     incidents = (
         Incident.collection.filter("incident_time", ">=", datetime(2024, 1, 1))
         .order("incident_time")
