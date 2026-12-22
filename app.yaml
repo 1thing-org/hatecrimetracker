@@ -16,10 +16,6 @@ runtime: python312
 
 env_variables:
   GAE_USE_SOCKETS_HTTPLIB : 'true'
-  # Temporarily pause push notifications & social media during bulk import.
-  # When re-enabling, bump published_since past the import timestamp so
-  # imported records are not sent as a backlog flood.
-  DISABLE_PUBLISHERS: 'all'
 
 handlers:
   # This configures Google App Engine to serve the files in the app's static

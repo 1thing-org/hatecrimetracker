@@ -4,10 +4,12 @@ from firestore.incidents import Incident
 
 SITE_URL = "https://tracker.1thing.org"
 
-# Social media posting was off from mid-2023 until this date. Only
-# incidents created (or, for self-reports, approved) after it are posted,
-# so turning the publishers back on doesn't post the whole backlog.
-SOCIAL_PUBLISH_SINCE = datetime(2026, 11, 30)
+# Cutoff timestamp after the Dec 21, 2026 bulk import of 100+ historical
+# incidents (2026-12-22 05:27:00 UTC). Only incidents created (or, for
+# self-reports, approved) after this time are published, so re-enabling
+# push notifications and social media never floods users with the backlog.
+SOCIAL_PUBLISH_SINCE = datetime(2026, 12, 22, 5, 27, 0)
+NOTIFICATION_PUBLISH_SINCE = datetime(2026, 12, 22, 5, 27, 0)
 
 
 def as_naive_utc(value):
