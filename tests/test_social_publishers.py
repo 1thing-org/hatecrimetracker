@@ -213,3 +213,22 @@ def test_disable_publishers_single_target(monkeypatch):
     notif_factory.assert_not_called()
     tw_factory.assert_called_once()
 
+
+def test_push_notification_skips_pre_cutoff_backlog():
+    from social_media_publishers.notification import PushNotification
+    from social_media_publishers.publisher import NOTIFICATION_PUBLISH_SINCE
+
+    assert PushNotification.published_since == NOTIFICATION_PUBLISH_SINCE
+    push = mock.Mock()
+    push.published_since = PushNotification.published_since
+    push.publish.return_value = NOTIFICATION_PUBLISH_SINCE + timedelta(minutes=5)
+
+    imported_before = FakeIncident(created_on=NOTIFICATION_PUBLISH_SINCE - timedelta(minutes=1))
+    assert incident_publisher.publish_incident(imported_before, {"notification": push}) == (0, 0)
+    push.publish.assert_not_called()
+
+    created_after = FakeIncident(created_on=NOTIFICATION_PUBLISH_SINCE + timedelta(minutes=1))
+    assert incident_publisher.publish_incident(created_after, {"notification": push}) == (1, 0)
+    push.publish.assert_called_once()
+
+

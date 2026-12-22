@@ -1,6 +1,13 @@
 import json
 from datetime import datetime, timezone
-from social_media_publishers.publisher import Publisher, as_naive_utc, incident_title, publish_reference_time, truncate
+from social_media_publishers.publisher import (
+    NOTIFICATION_PUBLISH_SINCE,
+    Publisher,
+    as_naive_utc,
+    incident_title,
+    publish_reference_time,
+    truncate,
+)
 from firestore.incidents import Incident
 from firestore.tokens import Token, delete_token
 import translate as translate_mod
@@ -136,6 +143,8 @@ EXPO_MIXED_EXPERIENCE_ERROR = "PUSH_TOO_MANY_EXPERIENCE_IDS"
 
 
 class PushNotification(Publisher):
+    published_since = NOTIFICATION_PUBLISH_SINCE
+
     def __init__(self) -> None:
         self.push_client = PushClient()
 
